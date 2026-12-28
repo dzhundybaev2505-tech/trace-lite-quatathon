@@ -234,7 +234,10 @@ except Exception as error:
 try:
     scoring.save_results(tx, ROOT / "results.csv")
 except OSError as error:
-Используйте код с осторожностью.
+
+
+
+
 st.warning(f"Не удалось сохранить results.csv (файл открыт в Excel?): {error}")
 file_hash = hashlib.md5(data).hexdigest()
 if st.session_state.get("file_hash") != file_hash:
