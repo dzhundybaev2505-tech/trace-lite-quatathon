@@ -236,188 +236,199 @@ try:
 except OSError as error:
     st.warning(f"Не удалось сохранить results.csv (файл открыт в Excel?): {error}")
 
-
 file_hash = hashlib.md5(data).hexdigest()
 if st.session_state.get("file_hash") != file_hash:
-st.session_state.file_hash = file_hash
-st.session_state.statuses = {}
-st.session_state.editor_version = 0
-st.session_state.pop("ai_text", None)
+    st.session_state.file_hash = file_hash
+    st.session_state.statuses = {}
+    st.session_state.editor_version = 0
+    st.session_state.pop("ai_text", None)
+
 graph = gu.build_graph(tx)
 account_ids = accounts.account.tolist()
+
 kpi = st.columns(4)
 kpi[0].metric("Транзакций", f"{len(tx):,}".replace(",", " "))
 kpi[1].metric("Уникальных счетов", f"{len(accounts):,}".replace(",", " "))
 kpi[2].metric("Общая сумма", scoring.money(tx.amount.sum()))
 kpi[3].metric("Подозрительных (≥70)", int((tx.risk_score >= 70).sum()))
+
 extras.overview(tx, accounts)
+
 tab_data, tab_queue, tab_graph, tab_extra = st.tabs([
-"1. Данные и обзор", "2. Очередь рисков",
-"3. Граф и цепочки", "4. Крипто-модуль и отчёты"])
+    "1. Данные и обзор", "2. Очередь рисков",
+    "3. Граф и цепочки", "4. Крипто-модуль и отчёты"])
+
 with tab_data:
-extras.breakdown(tx)
-share = (tx.risk_score >= 70).mean()
-message = f"Доля операций с высоким риском: {share:.1%} (ориентир 4–12%)"
-if 0.04 <= share <= 0.12:
-st.success(message)
-else:
-st.info(message + ". Проверьте калибровку весов в scoring.py")
-left, right = st.columns(2)
-with left:
-st.subheader("Уровни риска")
-st.bar_chart(tx.risk_level.value_counts())
-st.subheader("Операции по часам")
-st.bar_chart(tx.timestamp.dt.hour.value_counts().sort_index())
-with right:
-st.subheader("Срабатывания правил")
-fired = [{"Правило": title,
-"Операций": int(tx.rules.str.split(",").apply(lambda r: k in r).sum()),
-"Вес": scoring.WEIGHTS[k]}
-for k, title in scoring.RULE_TITLES.items()]
-st.dataframe(pd.DataFrame(fired), hide_index=True, use_container_width=True)
-st.subheader("Данные")
-st.dataframe(tx[scoring.REQUIRED_COLUMNS], hide_index=True, use_container_width=True)
-st.download_button("⬇️ Скачать results.csv", scoring.results_csv(tx),
-"results.csv", "text/csv")
+    extras.breakdown(tx)
+    share = (tx.risk_score >= 70).mean()
+    message = f"Доля операций с высоким риском: {share:.1%} (ориентир 4–12%)"
+    if 0.04 <= share <= 0.12:
+        st.success(message)
+    else:
+        st.info(message + ". Проверьте калибровку весов в scoring.py")
+    left, right = st.columns(2)
+    with left:
+        st.subheader("Уровни риска")
+        st.bar_chart(tx.risk_level.value_counts())
+        st.subheader("Операции по часам")
+        st.bar_chart(tx.timestamp.dt.hour.value_counts().sort_index())
+    with right:
+        st.subheader("Срабатывания правил")
+        fired = [{"Правило": title,
+                  "Операций": int(tx.rules.str.split(",").apply(lambda r: k in r).sum()),
+                  "Вес": scoring.WEIGHTS[k]}
+                 for k, title in scoring.RULE_TITLES.items()]
+        st.dataframe(pd.DataFrame(fired), hide_index=True, use_container_width=True)
+    st.subheader("Данные")
+    st.dataframe(tx[scoring.REQUIRED_COLUMNS], hide_index=True, use_container_width=True)
+    st.download_button("⬇️ Скачать results.csv", scoring.results_csv(tx),
+                       "results.csv", "text/csv")
+
 with tab_queue:
-extras.queue_presets(tx, accounts)
-col1, col2 = st.columns(2)
-levels = col1.multiselect("Уровень риска", ["Высокий", "Средний", "Низкий"],
-default=["Высокий", "Средний"])
-query = col2.text_input("Поиск по счёту или ID операции").strip()
-view = tx[tx.risk_level.isin(levels)]
-if query:
-mask = False
-for column in ["transaction_id", "sender_account", "receiver_account"]:
-mask = mask | view[column].str.contains(query, case=False, regex=False)
-view = view[mask]
-view = view.sort_values("risk_score", ascending=False, kind="stable")
-if view.empty:
-st.info("Нет операций по выбранным фильтрам.")
-else:
-table = view[["transaction_id", "risk_score", "risk_level", "timestamp",
-"sender_account", "receiver_account", "amount", "reasons"]].copy()
-table.insert(2, "status", [
-st.session_state.statuses.get(i, STATUSES[0]) for i in table.transaction_id])
-key = f"editor_{st.session_state.editor_version}"
-st.data_editor(
-table, key=key, hide_index=True, use_container_width=True,
-disabled=[c for c in table.columns if c != "status"],
-column_config={
-"status": st.column_config.SelectboxColumn(
-"Статус", options=STATUSES, required=True),
-"risk_score": st.column_config.ProgressColumn(
-"Риск", min_value=0, max_value=100, format="%d"),
-"reasons": st.column_config.TextColumn("Причины", width="large"),
-},
-on_change=apply_status, args=(key, table.transaction_id.tolist()),
-)
-chosen = st.selectbox("Подробно об операции", view.transaction_id.tolist())
-item = view[view.transaction_id == chosen].iloc[0]
-st.markdown(f"Риск {item.risk_score} — {item.risk_level}")
-for reason in filter(None, item.reasons.split("; ")):
-st.write("•", reason)
-statuses_out = tx[["transaction_id", "risk_score"]].copy()
-statuses_out["status"] = [
-st.session_state.statuses.get(i, STATUSES[0]) for i in tx.transaction_id]
-st.download_button("Скачать статусы проверки",
-statuses_out.to_csv(index=False).encode("utf-8-sig"),
-"review_statuses.csv", "text/csv")
-st.subheader("Риск по счетам")
-st.dataframe(accounts, hide_index=True, use_container_width=True)
+    extras.queue_presets(tx, accounts)
+    col1, col2 = st.columns(2)
+    levels = col1.multiselect("Уровень риска", ["Высокий", "Средний", "Низкий"],
+                              default=["Высокий", "Средний"])
+    query = col2.text_input("Поиск по счёту или ID операции").strip()
+    view = tx[tx.risk_level.isin(levels)]
+    if query:
+        mask = False
+        for column in ["transaction_id", "sender_account", "receiver_account"]:
+            mask = mask | view[column].str.contains(query, case=False, regex=False)
+        view = view[mask]
+    view = view.sort_values("risk_score", ascending=False, kind="stable")
+
+    if view.empty:
+        st.info("Нет операций по выбранным фильтрам.")
+    else:
+        table = view[["transaction_id", "risk_score", "risk_level", "timestamp",
+                      "sender_account", "receiver_account", "amount", "reasons"]].copy()
+        table.insert(2, "status", [
+            st.session_state.statuses.get(i, STATUSES[0]) for i in table.transaction_id])
+        key = f"editor_{st.session_state.editor_version}"
+        st.data_editor(
+            table, key=key, hide_index=True, use_container_width=True,
+            disabled=[c for c in table.columns if c != "status"],
+            column_config={
+                "status": st.column_config.SelectboxColumn(
+                    "Статус", options=STATUSES, required=True),
+                "risk_score": st.column_config.ProgressColumn(
+                    "Риск", min_value=0, max_value=100, format="%d"),
+                "reasons": st.column_config.TextColumn("Причины", width="large"),
+            },
+            on_change=apply_status, args=(key, table.transaction_id.tolist()),
+        )
+        chosen = st.selectbox("Подробно об операции", view.transaction_id.tolist())
+        item = view[view.transaction_id == chosen].iloc[0]
+        st.markdown(f"**Риск {item.risk_score} — {item.risk_level}**")
+        for reason in filter(None, item.reasons.split("; ")):
+            st.write("•", reason)
+
+    statuses_out = tx[["transaction_id", "risk_score"]].copy()
+    statuses_out["status"] = [
+        st.session_state.statuses.get(i, STATUSES[0]) for i in tx.transaction_id]
+    st.download_button("Скачать статусы проверки",
+                       statuses_out.to_csv(index=False).encode("utf-8-sig"),
+                       "review_statuses.csv", "text/csv")
+    st.subheader("Риск по счетам")
+    st.dataframe(accounts, hide_index=True, use_container_width=True)
+
 with tab_graph:
-st.caption("🔴 ≥70 · 🟡 40–69 · 🟢 <40. Звезда — выбранный счёт.")
-sub_near, sub_chain, sub_group = st.tabs(
-["Соседи счёта", "Цепочки посредников", "Сообщества (Louvain)"])
-with sub_near:
-suspicious = accounts[accounts.risk_score >= 70].account.tolist()
-only = st.checkbox("Только подозрительные счета", value=bool(suspicious))
-options = suspicious if only and suspicious else account_ids
-center = st.selectbox("Счёт", options, key="graph_account")
-hops = st.radio("Глубина (шагов)", [1, 2], horizontal=True)
-nodes = gu.neighborhood(graph, center, hops)
-if len(nodes) > 150:
-st.info(f"Показаны 150 ближайших узлов из {len(nodes)}.")
-components.html(gu.render_graph(graph, nodes, accounts, center), height=600)
-with sub_chain:
-gap = st.slider("Макс. пауза между звеньями, мин", 5, 360, 60)
-chains = gu.find_mule_chains(tx, max_gap_minutes=gap)
-if not chains:
-st.info("Цепочки из 3 и более счетов не найдены.")
-else:
-chain_table = pd.DataFrame([{
-"№": n + 1, "Цепочка": " → ".join(c["accounts"]),
-"Узлов": len(c["accounts"]), "Начало": c["start"],
-"Минут": c["minutes"], "Первая сумма": c["first_amount"],
-"Последняя сумма": c["last_amount"], "Макс. риск": c["max_risk"],
-} for n, c in enumerate(chains)])
-st.dataframe(chain_table, hide_index=True, use_container_width=True)
-number = st.selectbox("Показать цепочку №", chain_table["№"].tolist())
-components.html(gu.render_graph(
-graph, chains[number - 1]["accounts"], accounts), height=600)
-with sub_group:
-groups = gu.detect_communities(graph, accounts)
-if not groups:
-st.info("Недостаточно связей для поиска сообществ.")
-else:
-st.dataframe(pd.DataFrame([{
-"Кластер": n + 1, "Счетов": g["size"], "Высокого риска": g["high_risk"],
-"Средний риск": g["avg_risk"], "Оборот внутри": g["turnover"],
-} for n, g in enumerate(groups)]), hide_index=True, use_container_width=True)
-number = st.selectbox("Показать кластер", range(1, len(groups) + 1))
-components.html(gu.render_graph(
-graph, groups[number - 1]["members"], accounts), height=600)
+    st.caption("🔴 ≥70 · 🟡 40–69 · 🟢 <40. Звезда — выбранный счёт.")
+    sub_near, sub_chain, sub_group = st.tabs(
+        ["Соседи счёта", "Цепочки посредников", "Сообщества (Louvain)"])
+    with sub_near:
+        suspicious = accounts[accounts.risk_score >= 70].account.tolist()
+        only = st.checkbox("Только подозрительные счета", value=bool(suspicious))
+        options = suspicious if only and suspicious else account_ids
+        center = st.selectbox("Счёт", options, key="graph_account")
+        hops = st.radio("Глубина (шагов)", [1, 2], horizontal=True)
+        nodes = gu.neighborhood(graph, center, hops)
+        if len(nodes) > 150:
+            st.info(f"Показаны 150 ближайших узлов из {len(nodes)}.")
+        components.html(gu.render_graph(graph, nodes, accounts, center), height=600)
+    with sub_chain:
+        gap = st.slider("Макс. пауза между звеньями, мин", 5, 360, 60)
+        chains = gu.find_mule_chains(tx, max_gap_minutes=gap)
+        if not chains:
+            st.info("Цепочки из 3 и более счетов не найдены.")
+        else:
+            chain_table = pd.DataFrame([{
+                "№": n + 1, "Цепочка": " → ".join(c["accounts"]),
+                "Узлов": len(c["accounts"]), "Начало": c["start"],
+                "Минут": c["minutes"], "Первая сумма": c["first_amount"],
+                "Последняя сумма": c["last_amount"], "Макс. риск": c["max_risk"],
+            } for n, c in enumerate(chains)])
+            st.dataframe(chain_table, hide_index=True, use_container_width=True)
+            number = st.selectbox("Показать цепочку №", chain_table["№"].tolist())
+            components.html(gu.render_graph(
+                graph, chains[number - 1]["accounts"], accounts), height=600)
+    with sub_group:
+        groups = gu.detect_communities(graph, accounts)
+        if not groups:
+            st.info("Недостаточно связей для поиска сообществ.")
+        else:
+            st.dataframe(pd.DataFrame([{
+                "Кластер": n + 1, "Счетов": g["size"], "Высокого риска": g["high_risk"],
+                "Средний риск": g["avg_risk"], "Оборот внутри": g["turnover"],
+            } for n, g in enumerate(groups)]), hide_index=True, use_container_width=True)
+            number = st.selectbox("Показать кластер", range(1, len(groups) + 1))
+            components.html(gu.render_graph(
+                graph, groups[number - 1]["members"], accounts), height=600)
+
 with tab_extra:
-st.subheader("Досье и ИИ-ассистент")
-account = st.selectbox("Счёт", account_ids, key="report_account")
-row, own = account_features(account, tx, accounts)
-file_id = hashlib.md5(account.encode()).hexdigest()[:8]
-col1, col2 = st.columns(2)
-col1.download_button(
-"Скачать отчёт по счёту (HTML)",
-html_report(account, row, own, st.session_state.statuses).encode("utf-8"),
-f"account_{file_id}.html", "text/html")
-col2.download_button(
-"Скачать операции счёта (CSV)",
-own.to_csv(index=False).encode("utf-8-sig"),
-f"account_{file_id}.csv", "text/csv")
-if st.button("🤖 ИИ-ассистент: объяснить счёт"):
-text, source = None, "Встроенный шаблон"
-if api_key:
-try:
-text = llm_summary(api_key, provider, model, row, own)
-source = f"{provider}, {model}"
-except Exception as error:
-st.warning(f"API недоступен, использован шаблон: {error}")
-st.session_state.ai_text = (
-account, source, text or template_summary(account, row, own))
-saved = st.session_state.get("ai_text")
-if saved and saved[0] == account:
-st.caption(f"Источник: {saved[1]}. Черновик требует проверки аналитиком.")
-st.write(saved[2])
-st.divider()
-st.subheader("Крипто-связи")
-st.caption("Колонки: wallet, timestamp, amount (в тенге), linked_account")
-crypto_file = st.file_uploader("CSV с крипто-переводами", type="csv")
-c1, c2, c3 = st.columns(3)
-window = c1.number_input("Окно по времени, мин", 1, 1440, 60)
-tolerance = c2.number_input("Допуск по сумме, %", 0.0, 30.0, 5.0)
-incoming = c3.checkbox("Учитывать поступления")
-if crypto_file is not None:
-try:
-matches = match_crypto(
-crypto_file.getvalue(), tx, window, tolerance, incoming)
-if matches.empty:
-st.info("Совпадений не найдено.")
-else:
-st.write(f"Найдено совпадений: {len(matches)}. "
-"Совпадение по времени и сумме не доказывает связь операций.")
-st.dataframe(matches, hide_index=True, use_container_width=True)
-st.download_button(
-"Скачать совпадения",
-matches.to_csv(index=False).encode("utf-8-sig"),
-"crypto_matches.csv", "text/csv")
-except scoring.DataError as error:
-st.error(str(error))
-except Exception as error:
-st.error(f"Не удалось обработать крипто-файл: {error}")
+    st.subheader("Досье и ИИ-ассистент")
+    account = st.selectbox("Счёт", account_ids, key="report_account")
+    row, own = account_features(account, tx, accounts)
+    file_id = hashlib.md5(account.encode()).hexdigest()[:8]
+    col1, col2 = st.columns(2)
+    col1.download_button(
+        "Скачать отчёт по счёту (HTML)",
+        html_report(account, row, own, st.session_state.statuses).encode("utf-8"),
+        f"account_{file_id}.html", "text/html")
+    col2.download_button(
+        "Скачать операции счёта (CSV)",
+        own.to_csv(index=False).encode("utf-8-sig"),
+        f"account_{file_id}.csv", "text/csv")
+
+    if st.button("🤖 ИИ-ассистент: объяснить счёт"):
+        text, source = None, "Встроенный шаблон"
+        if api_key:
+            try:
+                text = llm_summary(api_key, provider, model, row, own)
+                source = f"{provider}, {model}"
+            except Exception as error:
+                st.warning(f"API недоступен, использован шаблон: {error}")
+        st.session_state.ai_text = (
+            account, source, text or template_summary(account, row, own))
+    saved = st.session_state.get("ai_text")
+    if saved and saved[0] == account:
+        st.caption(f"Источник: {saved[1]}. Черновик требует проверки аналитиком.")
+        st.write(saved[2])
+
+    st.divider()
+    st.subheader("Крипто-связи")
+    st.caption("Колонки: wallet, timestamp, amount (в тенге), linked_account")
+    crypto_file = st.file_uploader("CSV с крипто-переводами", type="csv")
+    c1, c2, c3 = st.columns(3)
+    window = c1.number_input("Окно по времени, мин", 1, 1440, 60)
+    tolerance = c2.number_input("Допуск по сумме, %", 0.0, 30.0, 5.0)
+    incoming = c3.checkbox("Учитывать поступления")
+    if crypto_file is not None:
+        try:
+            matches = match_crypto(
+                crypto_file.getvalue(), tx, window, tolerance, incoming)
+            if matches.empty:
+                st.info("Совпадений не найдено.")
+            else:
+                st.write(f"Найдено совпадений: {len(matches)}. "
+                         "Совпадение по времени и сумме не доказывает связь операций.")
+                st.dataframe(matches, hide_index=True, use_container_width=True)
+                st.download_button(
+                    "Скачать совпадения",
+                    matches.to_csv(index=False).encode("utf-8-sig"),
+                    "crypto_matches.csv", "text/csv")
+        except scoring.DataError as error:
+            st.error(str(error))
+        except Exception as error:
+            st.error(f"Не удалось обработать крипто-файл: {error}")
