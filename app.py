@@ -12,6 +12,7 @@ import streamlit.components.v1 as components
 
 import graph_utils as gu
 import scoring
+import extras
 
 ROOT = Path(__file__).parent
 STATUSES = ["Не проверено", "Отметить для проверки", "Ложная тревога"]
@@ -252,12 +253,18 @@ kpi[0].metric("Транзакций", f"{len(tx):,}".replace(",", " "))
 kpi[1].metric("Уникальных счетов", f"{len(accounts):,}".replace(",", " "))
 kpi[2].metric("Общая сумма", scoring.money(tx.amount.sum()))
 kpi[3].metric("Подозрительных (≥70)", int((tx.risk_score >= 70).sum()))
+extras.overview(tx, accounts)
 
 tab_data, tab_queue, tab_graph, tab_extra = st.tabs([
     "1. Данные и обзор", "2. Очередь рисков",
     "3. Граф и цепочки", "4. Крипто-модуль и отчёты"])
 
 with tab_data:
+
+
+
+      extras.breakdown(tx)
+
     share = (tx.risk_score >= 70).mean()
     message = f"Доля операций с высоким риском: {share:.1%} (ориентир 4–12%)"
     if 0.04 <= share <= 0.12:
@@ -283,6 +290,11 @@ with tab_data:
                        "results.csv", "text/csv")
 
 with tab_queue:
+
+
+
+      extras.queue_presets(tx, accounts)
+
     col1, col2 = st.columns(2)
     levels = col1.multiselect("Уровень риска", ["Высокий", "Средний", "Низкий"],
                               default=["Высокий", "Средний"])
