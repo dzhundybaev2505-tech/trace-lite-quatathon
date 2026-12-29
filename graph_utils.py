@@ -128,7 +128,7 @@ def render_graph(graph: nx.DiGraph, nodes: list[str], accounts: pd.DataFrame,
             size=32 if node == center else 18,
             shape="star" if node == center else "dot",
         )
-       for u, v, data in graph.subgraph(shown).edges(data=True):
+          for u, v, data in graph.subgraph(shown).edges(data=True):
         is_high = data["max_risk"] >= 70
         net.add_edge(
             u, v,
@@ -137,8 +137,6 @@ def render_graph(graph: nx.DiGraph, nodes: list[str], accounts: pd.DataFrame,
             color="#e53935" if is_high else "#9e9e9e",
             width=min(8, 1 + data["count"]),
             font={"size": 12, "color": "#b71c1c", "strokeWidth": 2, "strokeColor": "#ffffff"},
-        )
-
         )
     net.barnes_hut(
         gravity=-12000,
@@ -149,15 +147,15 @@ def render_graph(graph: nx.DiGraph, nodes: list[str], accounts: pd.DataFrame,
     )
     page = net.generate_html()
     freeze = """<script>
-    setTimeout(function() {
-        if (typeof network !== 'undefined') {
-            network.on("stabilized", function () {
-                network.setOptions({ physics: false });
-            });
-            network.on("dragEnd", function () {
-                network.setOptions({ physics: false });
-            });
-        }
-    }, 500);
-    </script></body>"""
+setTimeout(function() {
+    if (typeof network !== 'undefined') {
+        network.on("stabilized", function () {
+            network.setOptions({ physics: false });
+        });
+        network.on("dragEnd", function () {
+            network.setOptions({ physics: false });
+        });
+    }
+}, 500);
+</script></body>"""
     return page.replace("</body>", freeze)
