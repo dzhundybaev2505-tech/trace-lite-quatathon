@@ -20,8 +20,13 @@ def risk_level(s: int) -> str:
 def read_csv_any(src) -> pd.DataFrame:
     raw = src if isinstance(src, bytes) else Path(src).read_bytes()
     text = raw.decode("utf-8-sig", errors="replace")
+    if not text.strip():
+        raise DataError("Файл пустой")
     sep = ";" if text.lstrip().splitlines()[0].count(";") > text.lstrip().splitlines()[0].count(",") else ","
-    df = pd.read_csv(io.StringIO(text), sep=sep, dtype=str)
+    try:
+        df = pd.read_csv(io.StringIO(text), sep=sep, dtype=str)
+    except pd.errors.ParserError:
+        raise DataError("Не удалось прочитать CSV: проверьте разделители и число колонок")
     df.columns = [str(c).strip().lower() for c in df.columns]
     return df
 def parse_time(s: pd.Series) -> pd.Series:
@@ -46,6 +51,11 @@ def load_transactions(src) -> pd.DataFrame:
     df["sender_account_age_days"] = parse_number(df["sender_account_age_days"])
     df["channel"] = df["channel"].str.lower().replace("", "unknown")
     df["city"] = df["city"].replace("", "unknown")
+    if df.empty:
+        raise DataError("В файле нет операций")
+    bad = df[["timestamp", "amount", "sender_account_age_days"]].isna().any(axis=1) | (df["sender_account"] == "") | (df["receiver_account"] == "")
+    if bad.any():
+        raise DataError("Неверные или пустые значения в строках: " + ", ".join(str(i + 2) for i in df.index[bad][:5]))
     return df
 def _apply_rules(df: pd.DataFrame) -> list[dict]:
     n = len(df)
@@ -171,7 +181,7 @@ def analyze(df: pd.DataFrame):
             w.append((mlp[i], f"ML-модель: операция атипичнее {pct[i]:.0%} переводов"))
         w.sort(key=lambda item: -item[0])
         scores.append(sc)
-        reasons.append("; ".join(t for _, t in w[:3]))
+        reasons.append("; ".join(t for _, t in w[:3]) or "Явные признаки риска не обнаружены")
         rules.append(",".join(hits[i]))
     tx["risk_score"] = scores
     tx["risk_level"] = [risk_level(s) for s in scores]
@@ -180,7 +190,7 @@ def analyze(df: pd.DataFrame):
     data = defaultdict(lambda: {"out_count":0,"in_count":0,"out_amount":0.0,"in_amount":0.0,"base":0,"rules":set(),"suspicious":set(),"age":np.nan})
     for i, r in enumerate(tx.itertuples(index=False)):
         s, rec = data[r.sender_account], data[r.receiver_account]
-        s["out_count"]+=1; s["out_amount"]+=r.amount; s["base"]=max(s["base"],r.risk_score); s["rules"]|=set(hits[i]); s["age"]=np.nanmin([s["age"],r.sender_account_age_days])
+        s["out_count"]+=1; s["out_amount"]+=r.amount; s["base"]=max(s["base"],r.risk_score); s["rules"]|=set(hits[i]) - {"fan_in", "transit_in"}; s["age"]=np.nanmin([s["age"],r.sender_account_age_days])
         sh = set(hits[i]) & RECEIVER_RULES
         rec["in_count"]+=1; rec["in_amount"]+=r.amount; rec["base"]=max(rec["base"],min(100,sum(WEIGHTS[k] for k in sh))); rec["rules"]|=sh
         if r.risk_score >= 70:
@@ -197,4 +207,3 @@ if __name__ == "__main__":
     r_tx, _ = analyze(load_transactions(sys.argv[1] if len(sys.argv) > 1 else "transactions.csv"))
     save_results(r_tx, Path(__file__).parent / "results.csv")
     print(f"ГОТОВО! Подозрительных (>=70): {(r_tx.risk_score >= 70).sum()} из {len(r_tx)}")
-
