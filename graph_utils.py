@@ -128,7 +128,7 @@ def render_graph(graph: nx.DiGraph, nodes: list[str], accounts: pd.DataFrame,
             size=32 if node == center else 18,
             shape="star" if node == center else "dot",
         )
-          for u, v, data in graph.subgraph(shown).edges(data=True):
+    for u, v, data in graph.subgraph(shown).edges(data=True):
         is_high = data["max_risk"] >= 70
         net.add_edge(
             u, v,
