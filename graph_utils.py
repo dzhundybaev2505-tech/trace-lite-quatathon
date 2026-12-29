@@ -128,11 +128,17 @@ def render_graph(graph: nx.DiGraph, nodes: list[str], accounts: pd.DataFrame,
             size=32 if node == center else 18,
             shape="star" if node == center else "dot",
         )
-    for u, v, data in graph.subgraph(shown).edges(data=True):
+       for u, v, data in graph.subgraph(shown).edges(data=True):
+        is_high = data["max_risk"] >= 70
         net.add_edge(
-            u, v, title=f"{data['count']} перев., {money(data['amount'])}",
-            color="#e53935" if data["max_risk"] >= 70 else "#9e9e9e",
+            u, v,
+            label=money(data["amount"]) if is_high else "",
+            title=f"{data['count']} перев., {money(data['amount'])}",
+            color="#e53935" if is_high else "#9e9e9e",
             width=min(8, 1 + data["count"]),
+            font={"size": 12, "color": "#b71c1c", "strokeWidth": 2, "strokeColor": "#ffffff"},
+        )
+
         )
     net.barnes_hut(
         gravity=-12000,
