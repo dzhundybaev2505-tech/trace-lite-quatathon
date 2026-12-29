@@ -311,6 +311,20 @@ with tab_queue:
         st.markdown(f"**Риск {item.risk_score} — {item.risk_level}**")
         for reason in filter(None, item.reasons.split("; ")):
             st.write("•", reason)
+        parts = [(scoring.RULE_TITLES[k], scoring.WEIGHTS[k])
+                 for k in item.rules.split(",") if k]
+        ml_points = int(item.risk_score) - sum(p for _, p in parts)
+        if ml_points > 0:
+            parts.append(("ML-модель (Isolation Forest)", ml_points))
+        st.markdown("**🧮 Из чего сложился балл**")
+        if parts:
+            table_parts = pd.DataFrame(parts, columns=["Признак", "Баллы"])
+            st.bar_chart(table_parts.set_index("Признак"))
+            st.dataframe(table_parts, hide_index=True, use_container_width=True)
+            if table_parts["Баллы"].sum() > 100:
+                st.caption("Сумма признаков больше 100, поэтому итог ограничен 100.")
+        else:
+            st.info("Признаки, добавляющие баллы, не обнаружены.")
     statuses_out = tx[["transaction_id", "risk_score"]].copy()
     statuses_out["status"] = [
         st.session_state.statuses.get(i, STATUSES[0]) for i in tx.transaction_id]
