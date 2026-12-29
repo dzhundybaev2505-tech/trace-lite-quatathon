@@ -1,17 +1,11 @@
 """TRACE Lite: граф переводов, цепочки посредников, сообщества, визуализация."""
 from __future__ import annotations
-
 from collections import defaultdict
-
 import networkx as nx
 import pandas as pd
 from pyvis.network import Network
-
 from scoring import money
-
 COLORS = {"high": "#e53935", "medium": "#fbc02d", "low": "#43a047"}
-
-
 def build_graph(tx: pd.DataFrame) -> nx.DiGraph:
     graph = nx.DiGraph()
     for row in tx.itertuples(index=False):
@@ -24,15 +18,11 @@ def build_graph(tx: pd.DataFrame) -> nx.DiGraph:
         else:
             graph.add_edge(u, v, amount=row.amount, count=1, max_risk=row.risk_score)
     return graph
-
-
 def neighborhood(graph: nx.DiGraph, account: str, hops: int = 1) -> list[str]:
     """Соседи счёта в обе стороны; ближние идут первыми."""
     undirected = graph.to_undirected(as_view=True)
     distances = nx.single_source_shortest_path_length(undirected, account, cutoff=hops)
     return sorted(distances, key=lambda node: (distances[node], node))
-
-
 def find_mule_chains(tx: pd.DataFrame, max_gap_minutes: int = 60,
                      min_nodes: int = 3, max_nodes: int = 8,
                      limit: int = 300) -> list[dict]:
@@ -44,14 +34,11 @@ def find_mule_chains(tx: pd.DataFrame, max_gap_minutes: int = 60,
             outgoing[row.sender_account].append(row)
             incoming[row.receiver_account].append(row)
     gap = pd.Timedelta(minutes=max_gap_minutes)
-
     def linked(a, b) -> bool:
         return (a.timestamp < b.timestamp <= a.timestamp + gap
                 and 0.8 * a.amount <= b.amount <= 1.05 * a.amount)
-
     chains: list[dict] = []
     budget = 100_000  # защита от комбинаторного взрыва
-
     def extend(path: list, nodes: list) -> None:
         nonlocal budget
         budget -= 1
@@ -75,17 +62,13 @@ def find_mule_chains(tx: pd.DataFrame, max_gap_minutes: int = 60,
                 "last_amount": last.amount,
                 "max_risk": max(p.risk_score for p in path),
             })
-
     for row in rows:
         if row.sender_account == row.receiver_account:
             continue
         # начинаем только с первого звена, чтобы не выводить хвосты цепочек
         if not any(linked(prev, row) for prev in incoming.get(row.sender_account, [])):
             extend([row], [row.sender_account, row.receiver_account])
-
     return sorted(chains, key=lambda c: (-c["max_risk"], -len(c["accounts"]), c["start"]))
-
-
 def detect_communities(graph: nx.DiGraph, accounts: pd.DataFrame) -> list[dict]:
     undirected = nx.Graph()
     for u, v, data in graph.edges(data=True):
@@ -111,51 +94,78 @@ def detect_communities(graph: nx.DiGraph, accounts: pd.DataFrame) -> list[dict]:
         })
     result.sort(key=lambda c: (-c["high_risk"], -c["avg_risk"], -c["size"]))
     return result
-
-
 def render_graph(graph: nx.DiGraph, nodes: list[str], accounts: pd.DataFrame,
                  center: str | None = None, max_nodes: int = 150) -> str:
     """HTML интерактивного графа PyVis для списка узлов (по приоритету)."""
     shown = list(dict.fromkeys(nodes))[:max_nodes]
-    scores = dict(zip(accounts["account"], accounts["risk_score"]))
+    info = accounts.set_index("account")
+    by_risk = sorted(shown, key=lambda a: (-info.loc[a, "risk_score"], a))
+    is_chain = (center is None and 3 <= len(shown) <= 8 and shown != by_risk
+                and all(graph.has_edge(a, b) for a, b in zip(shown, shown[1:])))
+    steps = set(zip(shown, shown[1:])) if is_chain else set()
+
+    def short(value: float) -> str:
+        if value >= 1_000_000:
+            return f"{value / 1_000_000:.1f} млн ₸"
+        if value >= 1_000:
+            return f"{value / 1_000:.0f} тыс ₸"
+        return money(value)
+
     net = Network(height="580px", width="100%", directed=True, cdn_resources="remote")
-    for node in shown:
-        score = int(scores.get(node, 0))
+    for number, node in enumerate(shown):
+        row = info.loc[node]
+        score = int(row["risk_score"])
         level = "high" if score >= 70 else "medium" if score >= 40 else "low"
+        place = ({"x": number * 220, "y": 0 if number % 2 == 0 else 130, "physics": False}
+                 if is_chain else {})
         net.add_node(
-            node, label=f"{node}\n{score}", color=COLORS[level],
-            title=f"Счёт {node}, риск {score}",
-            size=32 if node == center else 18,
+            node,
+            label=(f"{number + 1}. " if is_chain else "") + f"{node}\nриск {score}",
+            title=(f"Счёт {node}, риск {score}/100\n"
+                   f"Отправил: {money(row['out_amount'])} ({row['out_count']} перев.)\n"
+                   f"Получил: {money(row['in_amount'])} ({row['in_count']} перев.)\n"
+                   f"Признаки: {row['rules'] or 'нет'}"),
+            color=COLORS[level],
+            size=38 if node == center else 14 + score // 8,
             shape="star" if node == center else "dot",
+            font={"size": 16, "color": "#212121", "strokeWidth": 4, "strokeColor": "#ffffff"},
+            **place,
         )
-    for u, v, data in graph.subgraph(shown).edges(data=True):
+    edges = list(graph.subgraph(shown).edges(data=True))
+    crowded = sum(d["max_risk"] >= 70 for _, _, d in edges) > 20
+    for u, v, data in edges:
         is_high = data["max_risk"] >= 70
+        in_chain = (u, v) in steps
+        show_label = in_chain or (is_high and (not crowded or center in (u, v)))
         net.add_edge(
             u, v,
-            label=money(data["amount"]) if is_high else "",
-            title=f"{data['count']} перев., {money(data['amount'])}",
+            label=short(data["amount"]) if show_label else " ",
+            title=f"{u} → {v}\n{data['count']} перев., {money(data['amount'])}",
             color="#e53935" if is_high else "#9e9e9e",
-            width=min(8, 1 + data["count"]),
-            font={"size": 12, "color": "#b71c1c", "strokeWidth": 2, "strokeColor": "#ffffff"},
+            width=5 if in_chain else min(7, 2 + data["count"]) if is_high else 1,
+            arrowStrikethrough=False,
+            font={"size": 14, "color": "#b71c1c", "strokeWidth": 4, "strokeColor": "#ffffff"},
         )
     net.barnes_hut(
         gravity=-12000,
-        central_gravity=0.05,
-        spring_length=220,
+        central_gravity=0.3,
+        spring_length=180,
         spring_strength=0.02,
         damping=0.09,
+        overlap=0.5,
     )
     page = net.generate_html()
     freeze = """<script>
-setTimeout(function() {
-    if (typeof network !== 'undefined') {
-        network.on("stabilized", function () {
-            network.setOptions({ physics: false });
-        });
-        network.on("dragEnd", function () {
-            network.setOptions({ physics: false });
-        });
-    }
-}, 500);
+if (typeof network !== 'undefined') {
+    network.setOptions({ interaction: { hover: true, tooltipDelay: 100, navigationButtons: true } });
+    var settle = function () {
+        network.setOptions({ physics: false });
+        network.fit();
+    };
+    network.once("stabilizationIterationsDone", settle);
+    network.once("stabilized", settle);
+    network.on("resize", function () { network.fit(); });
+    setTimeout(settle, 4000);
+}
 </script></body>"""
     return page.replace("</body>", freeze)
