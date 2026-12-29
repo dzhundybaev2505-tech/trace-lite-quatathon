@@ -134,5 +134,11 @@ def render_graph(graph: nx.DiGraph, nodes: list[str], accounts: pd.DataFrame,
             color="#e53935" if data["max_risk"] >= 70 else "#9e9e9e",
             width=min(8, 1 + data["count"]),
         )
-    net.barnes_hut(spring_length=140)
-    return net.generate_html()
+  net.barnes_hut(spring_length=200)
+page = net.generate_html()
+freeze = """<script>
+network.once("stabilizationIterationsDone", function () {
+    network.setOptions({physics: false});
+});
+</script></body>"""
+return page.replace("</body>", freeze)
