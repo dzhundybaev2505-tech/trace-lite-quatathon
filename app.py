@@ -1,45 +1,32 @@
 """TRACE Lite: интерфейс Streamlit."""
 from __future__ import annotations
-
 import hashlib
 import html
 from pathlib import Path
-
 import pandas as pd
 import requests
 import streamlit as st
 import streamlit.components.v1 as components
-
 import extras
 import graph_utils as gu
 import scoring
-
 ROOT = Path(__file__).parent
 STATUSES = ["Не проверено", "Отметить для проверки", "Ложная тревога"]
 DISCLAIMER = ("Система является помощником аналитика. Риск-скор — подсказка для "
               "проверки, а не основание для блокировки")
-
 st.set_page_config(page_title="TRACE Lite", page_icon="🔎", layout="wide")
-
-
 @st.cache_data(show_spinner="Анализируем транзакции…")
 def run_analysis(data: bytes):
     return scoring.analyze(scoring.load_transactions(data))
-
-
 def apply_status(key: str, ids: list[str]) -> None:
     for position, change in st.session_state[key]["edited_rows"].items():
         if "status" in change:
             st.session_state.statuses[ids[int(position)]] = change["status"]
     st.session_state.editor_version += 1
-
-
 def account_features(account: str, tx: pd.DataFrame, accounts: pd.DataFrame):
     row = accounts.set_index("account").loc[account]
     own = tx[(tx.sender_account == account) | (tx.receiver_account == account)]
     return row, own.sort_values("timestamp")
-
-
 def template_summary(account: str, row: pd.Series, own: pd.DataFrame) -> str:
     lines = [
         f"Черновик справки по счёту {account}",
@@ -63,8 +50,6 @@ def template_summary(account: str, row: pd.Series, own: pd.DataFrame) -> str:
         lines.append("Рекомендация: приоритетная проверка по этим данным не требуется.")
     lines.append(DISCLAIMER + ".")
     return "\n\n".join(lines)
-
-
 def llm_summary(api_key: str, provider: str, model: str,
                 row: pd.Series, own: pd.DataFrame) -> str:
     counts = {
@@ -80,8 +65,8 @@ def llm_summary(api_key: str, provider: str, model: str,
         "операций_высокого_риска": int(row.suspicious_count),
         "признаки_в_операциях_счёта": {k: v for k, v in counts.items() if v},
     }
-    url = ("https://openai.com" if provider == "OpenAI"
-           else "https://openrouter.ai")
+    url = ("https://api.openai.com/v1/chat/completions" if provider == "OpenAI"
+           else "https://openrouter.ai/api/v1/chat/completions")
     response = requests.post(
         url,
         headers={"Authorization": f"Bearer {api_key}"},
@@ -96,8 +81,6 @@ def llm_summary(api_key: str, provider: str, model: str,
     )
     response.raise_for_status()
     return response.json()["choices"][0]["message"]["content"]
-
-
 def html_report(account: str, row: pd.Series, own: pd.DataFrame, status: dict) -> str:
     table = own[["transaction_id", "timestamp", "sender_account", "receiver_account",
                  "amount", "channel", "city", "risk_score", "reasons"]].copy()
@@ -111,8 +94,6 @@ def html_report(account: str, row: pd.Series, own: pd.DataFrame, status: dict) -
         f"<h1>Досье по счёту {html.escape(account)}</h1><p>{summary}</p>"
         f"<h2>Операции</h2>{table.to_html(index=False, escape=True)}</body></html>"
     )
-
-
 def match_crypto(crypto_bytes: bytes, tx: pd.DataFrame, minutes: int,
                  tolerance: float, include_incoming: bool) -> pd.DataFrame:
     crypto = scoring.read_csv_any(crypto_bytes)
@@ -127,7 +108,6 @@ def match_crypto(crypto_bytes: bytes, tx: pd.DataFrame, minutes: int,
     bad = crypto["timestamp"].isna() | ~(crypto["amount"] > 0)
     if bad.any():
         raise scoring.DataError(f"Некорректные дата или сумма в {int(bad.sum())} строках.")
-
     sides = [("sender_account", "списание")]
     if include_incoming:
         sides.append(("receiver_account", "поступление"))
@@ -147,14 +127,12 @@ def match_crypto(crypto_bytes: bytes, tx: pd.DataFrame, minutes: int,
         found.append(part)
     return pd.concat(found, ignore_index=True).sort_values(
         "risk_score", ascending=False)
-
-
 st.markdown("""
 <style>
 @import url('https://googleapis.com');
 html, body, [class*="css"] { font-family: 'Inter', sans-serif; }
 .stApp { background: radial-gradient(circle at top right, #161E35 0%, #090D16 55%); }
-#MainMenu, footer, header { visibility: hidden; }
+#MainMenu, footer { visibility: hidden; }
 .hero-box {
     background: linear-gradient(135deg, rgba(139,92,246,0.18), rgba(14,165,233,0.12));
     border: 1px solid rgba(139,92,246,0.35);
@@ -201,7 +179,6 @@ button[data-baseweb="tab"][aria-selected="true"] {
 </div>
 """, unsafe_allow_html=True)
 st.warning("⚖️ " + DISCLAIMER)
-
 with st.sidebar:
     st.header("Данные")
     upload = st.file_uploader("CSV с транзакциями", type="csv")
@@ -210,7 +187,6 @@ with st.sidebar:
     api_key = st.text_input("API-ключ", type="password")
     model = st.text_input(
         "Модель", "gpt-4o-mini" if provider == "OpenAI" else "openai/gpt-4o-mini")
-
 local_file = ROOT / "transactions.csv"
 if upload is not None:
     data = upload.getvalue()
@@ -221,7 +197,6 @@ else:
     st.info("Загрузите CSV в боковой панели. Колонки: "
             + ", ".join(scoring.REQUIRED_COLUMNS))
     st.stop()
-
 try:
     tx, accounts = run_analysis(data)
 except scoring.DataError as error:
@@ -230,34 +205,43 @@ except scoring.DataError as error:
 except Exception as error:
     st.error(f"Непредвиденная ошибка анализа: {error}")
     st.stop()
-
 try:
     scoring.save_results(tx, ROOT / "results.csv")
 except OSError as error:
     st.warning(f"Не удалось сохранить results.csv (файл открыт в Excel?): {error}")
-
 file_hash = hashlib.md5(data).hexdigest()
 if st.session_state.get("file_hash") != file_hash:
     st.session_state.file_hash = file_hash
     st.session_state.statuses = {}
     st.session_state.editor_version = 0
     st.session_state.pop("ai_text", None)
-
 graph = gu.build_graph(tx)
 account_ids = accounts.account.tolist()
-
 kpi = st.columns(4)
 kpi[0].metric("Транзакций", f"{len(tx):,}".replace(",", " "))
 kpi[1].metric("Уникальных счетов", f"{len(accounts):,}".replace(",", " "))
 kpi[2].metric("Общая сумма", scoring.money(tx.amount.sum()))
 kpi[3].metric("Подозрительных (≥70)", int((tx.risk_score >= 70).sum()))
-
 extras.overview(tx, accounts)
-
+risky = accounts[accounts.risk_score >= 70].sort_values(
+    ["suspicious_count", "out_amount"], ascending=False)
+if not risky.empty:
+    top_account = risky.account.iloc[0]
+    top_row, top_own = account_features(top_account, tx, accounts)
+    with st.container(border=True):
+        st.subheader(f"🎯 Проверить в первую очередь: {top_account}")
+        st.write(f"Риск {top_row.risk_score}/100 · подозрительных операций: "
+                 f"{top_row.suspicious_count} · отправлено {scoring.money(top_row.out_amount)}")
+        best = top_own.sort_values("risk_score", ascending=False).iloc[0]
+        st.write(f"**Почему** (операция {best.transaction_id}): {best.reasons}")
+        st.download_button(
+            "Скачать досье",
+            html_report(top_account, top_row, top_own,
+                        st.session_state.statuses).encode("utf-8"),
+            "top_account.html", "text/html", key="top_report")
 tab_data, tab_queue, tab_graph, tab_extra = st.tabs([
     "1. Данные и обзор", "2. Очередь рисков",
     "3. Граф и цепочки", "4. Крипто-модуль и отчёты"])
-
 with tab_data:
     extras.breakdown(tx)
     share = (tx.risk_score >= 70).mean()
@@ -283,7 +267,6 @@ with tab_data:
     st.dataframe(tx[scoring.REQUIRED_COLUMNS], hide_index=True, use_container_width=True)
     st.download_button("⬇️ Скачать results.csv", scoring.results_csv(tx),
                        "results.csv", "text/csv")
-
 with tab_queue:
     extras.queue_presets(tx, accounts)
     col1, col2 = st.columns(2)
@@ -297,7 +280,6 @@ with tab_queue:
             mask = mask | view[column].str.contains(query, case=False, regex=False)
         view = view[mask]
     view = view.sort_values("risk_score", ascending=False, kind="stable")
-
     if view.empty:
         st.info("Нет операций по выбранным фильтрам.")
     else:
@@ -310,10 +292,16 @@ with tab_queue:
             table, key=key, hide_index=True, use_container_width=True,
             disabled=[c for c in table.columns if c != "status"],
             column_config={
+                "transaction_id": st.column_config.TextColumn("Операция"),
                 "status": st.column_config.SelectboxColumn(
                     "Статус", options=STATUSES, required=True),
                 "risk_score": st.column_config.ProgressColumn(
                     "Риск", min_value=0, max_value=100, format="%d"),
+                "risk_level": st.column_config.TextColumn("Уровень"),
+                "timestamp": st.column_config.DatetimeColumn("Время"),
+                "sender_account": st.column_config.TextColumn("Отправитель"),
+                "receiver_account": st.column_config.TextColumn("Получатель"),
+                "amount": st.column_config.NumberColumn("Сумма, ₸"),
                 "reasons": st.column_config.TextColumn("Причины", width="large"),
             },
             on_change=apply_status, args=(key, table.transaction_id.tolist()),
@@ -323,7 +311,6 @@ with tab_queue:
         st.markdown(f"**Риск {item.risk_score} — {item.risk_level}**")
         for reason in filter(None, item.reasons.split("; ")):
             st.write("•", reason)
-
     statuses_out = tx[["transaction_id", "risk_score"]].copy()
     statuses_out["status"] = [
         st.session_state.statuses.get(i, STATUSES[0]) for i in tx.transaction_id]
@@ -331,14 +318,20 @@ with tab_queue:
                        statuses_out.to_csv(index=False).encode("utf-8-sig"),
                        "review_statuses.csv", "text/csv")
     st.subheader("Риск по счетам")
-    st.dataframe(accounts, hide_index=True, use_container_width=True)
-
+    st.dataframe(accounts.rename(columns={
+        "account": "Счёт", "risk_score": "Риск", "risk_level": "Уровень",
+        "out_count": "Исходящих", "in_count": "Входящих",
+        "out_amount": "Отправлено, ₸", "in_amount": "Получено, ₸",
+        "suspicious_count": "Подозрительных", "age_days": "Возраст, дн.",
+        "rules": "Признаки"}), hide_index=True, use_container_width=True)
 with tab_graph:
-    st.caption("🔴 ≥70 · 🟡 40–69 · 🟢 <40. Звезда — выбранный счёт.")
+    st.caption("🔴 высокий риск (70–100) · 🟡 средний (40–69) · 🟢 низкий (0–39). "
+               "Стрелка показывает, куда ушли деньги. Звезда — выбранный счёт.")
     sub_near, sub_chain, sub_group = st.tabs(
         ["Соседи счёта", "Цепочки посредников", "Сообщества (Louvain)"])
     with sub_near:
-        suspicious = accounts[accounts.risk_score >= 70].account.tolist()
+        suspicious = accounts[accounts.risk_score >= 70].sort_values(
+            ["suspicious_count", "out_amount"], ascending=False).account.tolist()
         only = st.checkbox("Только подозрительные счета", value=bool(suspicious))
         options = suspicious if only and suspicious else account_ids
         center = st.selectbox("Счёт", options, key="graph_account")
@@ -375,7 +368,6 @@ with tab_graph:
             number = st.selectbox("Показать кластер", range(1, len(groups) + 1))
             components.html(gu.render_graph(
                 graph, groups[number - 1]["members"], accounts), height=600)
-
 with tab_extra:
     st.subheader("Досье и ИИ-ассистент")
     account = st.selectbox("Счёт", account_ids, key="report_account")
@@ -390,7 +382,6 @@ with tab_extra:
         "Скачать операции счёта (CSV)",
         own.to_csv(index=False).encode("utf-8-sig"),
         f"account_{file_id}.csv", "text/csv")
-
     if st.button("🤖 ИИ-ассистент: объяснить счёт"):
         text, source = None, "Встроенный шаблон"
         if api_key:
@@ -405,7 +396,6 @@ with tab_extra:
     if saved and saved[0] == account:
         st.caption(f"Источник: {saved[1]}. Черновик требует проверки аналитиком.")
         st.write(saved[2])
-
     st.divider()
     st.subheader("Крипто-связи")
     st.caption("Колонки: wallet, timestamp, amount (в тенге), linked_account")
