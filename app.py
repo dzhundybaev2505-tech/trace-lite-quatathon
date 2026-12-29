@@ -20,6 +20,18 @@ DISCLAIMER = ("Система является помощником аналит
               "проверки, а не основание для блокировки")
 
 st.set_page_config(page_title="TRACE Lite", page_icon="🔎", layout="wide")
+st.markdown("""
+<style>
+    .stApp, .stApp p, .stApp span, .stApp label, .stApp div, 
+    .stApp h1, .stApp h2, .stApp h3, .stApp h4, .stApp li,
+    [data-testid="stMetricValue"], [data-testid="stMetricLabel"] {
+        color: #FFFFFF !important;
+    }
+    [data-testid="stSidebar"], [data-testid="stSidebar"] * {
+        color: #FFFFFF !important;
+    }
+</style>
+""", unsafe_allow_html=True)
 
 
 @st.cache_data(show_spinner="Анализируем транзакции…")
